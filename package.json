@@ -31,14 +31,14 @@
     "seed": "tsx prisma/seed.ts"
   },
   "devDependencies": {
-    "@typescript-eslint/eslint-plugin": "^8.0.0",
+    "@typescript-eslint/eslint-plugin": "^8.77.0",
     "@typescript-eslint/parser": "^8.0.0",
     "concurrently": "^9.0.0",
     "eslint": "^8.57.0",
     "eslint-plugin-react": "^7.35.0",
     "eslint-plugin-react-hooks": "^4.6.2",
-    "redis-memory-server": "^0.17.1",
-    "tsx": "^4.19.0",
+    "redis-memory-server": "^0.18.2",
+    "tsx": "^4.23.16",
     "typescript": "^5.5.4"
   },
   "dependencies": {
@@ -48,8 +48,8 @@
     "@types/jsonwebtoken": "^9.0.10",
     "bcryptjs": "^3.0.3",
     "cookie-parser": "^1.4.7",
-    "express-rate-limit": "^8.6.2",
-    "ioredis": "^6.0.0",
+    "express-rate-limit": "^8.7.6",
+    "ioredis": "^6.2.0",
     "jsonwebtoken": "^9.0.3",
     "prisma": "^5.18.0"
   },
