@@ -441,6 +441,10 @@ describe('Phase 4 — Deterministic Correlation Accuracy and Evidence Integrity 
           branch: 'docs-patch',
           url: `https://github.com/org/repo-pr-test-${ts}/pull/202`,
           mergedAt: new Date(baseDetectedAt.getTime() - 20 * 60 * 1000),
+          // Pin timestamps to the fixture timeline: correlation windows on
+          // updatedAt, so wall-clock now would age this PR out of the window.
+          createdAt: new Date(baseDetectedAt.getTime() - 25 * 60 * 1000),
+          updatedAt: new Date(baseDetectedAt.getTime() - 20 * 60 * 1000),
         },
       });
 
