@@ -336,4 +336,79 @@ describe('Phase 12 — Analytics & Engineering Intelligence Integration Tests', 
       expect(snapshots.length).toBeGreaterThan(0);
     });
   });
+
+  // Pure window-boundary logic: no DB rows involved, dates are fixed strings
+  // so these assertions cannot age out as wall-clock time passes.
+  describe('calculateWindowBounds boundaries', () => {
+    it('accepts a custom range of exactly 365 days and rejects one second more', () => {
+      const bounds = AnalyticsService.calculateWindowBounds(
+        'custom',
+        '2025-01-01T00:00:00.000Z',
+        '2026-01-01T00:00:00.000Z',
+      );
+      expect(bounds.periodStart.toISOString()).toBe('2025-01-01T00:00:00.000Z');
+      expect(bounds.periodEnd.toISOString()).toBe('2026-01-01T00:00:00.000Z');
+      expect(bounds.bucketSizeMs).toBe(24 * 3600 * 1000);
+
+      expect(() =>
+        AnalyticsService.calculateWindowBounds(
+          'custom',
+          '2025-01-01T00:00:00.000Z',
+          '2026-01-01T00:00:01.000Z',
+        ),
+      ).toThrow('Maximum supported custom date range is 365 days');
+    });
+
+    it('uses hourly buckets up to exactly 2 days, daily buckets beyond', () => {
+      const twoDays = AnalyticsService.calculateWindowBounds(
+        'custom',
+        '2026-01-01T00:00:00.000Z',
+        '2026-01-03T00:00:00.000Z',
+      );
+      expect(twoDays.bucketSizeMs).toBe(3600 * 1000);
+
+      const overTwoDays = AnalyticsService.calculateWindowBounds(
+        'custom',
+        '2026-01-01T00:00:00.000Z',
+        '2026-01-03T00:00:01.000Z',
+      );
+      expect(overTwoDays.bucketSizeMs).toBe(24 * 3600 * 1000);
+    });
+
+    it('rejects invalid and reversed custom ranges', () => {
+      expect(() =>
+        AnalyticsService.calculateWindowBounds('custom', 'not-a-date', '2026-01-01T00:00:00.000Z'),
+      ).toThrow('Invalid custom startDate or endDate');
+      expect(() =>
+        AnalyticsService.calculateWindowBounds(
+          'custom',
+          '2026-01-02T00:00:00.000Z',
+          '2026-01-01T00:00:00.000Z',
+        ),
+      ).toThrow('startDate must be before endDate');
+      expect(() =>
+        AnalyticsService.calculateWindowBounds(
+          'custom',
+          '2026-01-01T00:00:00.000Z',
+          '2026-01-01T00:00:00.000Z',
+        ),
+      ).toThrow('startDate must be before endDate');
+    });
+
+    it('previous period is contiguous and the same length for preset windows', () => {
+      for (const [window, days, bucketMs] of [
+        ['24h', 1, 3600 * 1000],
+        ['7d', 7, 24 * 3600 * 1000],
+        ['30d', 30, 24 * 3600 * 1000],
+        ['90d', 90, 7 * 24 * 3600 * 1000],
+      ] as const) {
+        const bounds = AnalyticsService.calculateWindowBounds(window);
+        const spanMs = bounds.periodEnd.getTime() - bounds.periodStart.getTime();
+        expect(spanMs).toBe(days * 24 * 3600 * 1000);
+        expect(bounds.bucketSizeMs).toBe(bucketMs);
+        expect(bounds.prevPeriodEnd.getTime()).toBe(bounds.periodStart.getTime());
+        expect(bounds.prevPeriodEnd.getTime() - bounds.prevPeriodStart.getTime()).toBe(spanMs);
+      }
+    });
+  });
 });
