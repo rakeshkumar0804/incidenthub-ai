@@ -1158,8 +1158,12 @@ describe('Phase 4 — Deterministic Correlation Accuracy and Evidence Integrity 
           triggerType: 'AUTOMATIC_INCIDENT_UPDATED',
           status: CorrelationRunStatus.FAILED,
           error: 'Simulated downstream failure',
-          windowStart: new Date(),
-          windowEnd: new Date(),
+          // Pin the window to the fixture incident timeline (detectedAt -7d/+2d,
+          // as CorrelationService computes it). Wall-clock now would drift
+          // further from the Sep 2026 fixture every day this suite runs.
+          // createdAt stays wall-clock so the run is still the newest.
+          windowStart: new Date(baseDetectedAt.getTime() - 7 * 24 * 60 * 60 * 1000),
+          windowEnd: new Date(baseDetectedAt.getTime() + 2 * 24 * 60 * 60 * 1000),
         },
       });
 
@@ -1288,7 +1292,11 @@ describe('Phase 4 — Deterministic Correlation Accuracy and Evidence Integrity 
           message: 'Cross tenant attempt',
           branch: 'main',
           url: 'https://github.com/org-b/repo/commit/1',
-          committedAt: new Date(),
+          // Inside Org A's correlation window (10m before detection), so
+          // exclusion can only come from tenant isolation. Wall-clock now
+          // aged out of the Sep 2026 fixture window, which let this test
+          // pass even if the tenant filter broke.
+          committedAt: new Date(baseDetectedAt.getTime() - 10 * 60 * 1000),
         },
       });
 
