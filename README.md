@@ -7,7 +7,7 @@
 *Correlating GitHub deployments, Sentry error spikes, and team telemetry into deterministic, evidence-backed root-cause analysis and verifiable postmortems.*
 
 [![CI](https://github.com/rakeshkumar0804/incidenthub-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/rakeshkumar0804/incidenthub-ai/actions)
-[![Tests](https://img.shields.io/badge/tests-615%2F615%20passing-brightgreen)](https://github.com/rakeshkumar0804/incidenthub-ai)
+[![Tests](https://img.shields.io/badge/tests-623%2F623%20passing-brightgreen)](https://github.com/rakeshkumar0804/incidenthub-ai)
 [![TypeScript](https://img.shields.io/badge/typescript-v5.5-blue?logo=typescript)](https://www.typescriptlang.org/)
 [![React](https://img.shields.io/badge/frontend-React%2018%20%7C%20Vite%20%7C%20Tailwind-61dafb?logo=react)](https://react.dev/)
 [![Node](https://img.shields.io/badge/backend-Node.js%20%7C%20Express-339933?logo=nodedotjs)](https://nodejs.org/)
@@ -159,7 +159,7 @@ incidenthub-ai/
 │   │   │   ├── routes/          # API v1 route definitions
 │   │   │   ├── scripts/         # Production demo restore & maintenance operators
 │   │   │   └── server.ts        # Express app & Socket.io server entry point
-│   │   └── tests/               # 28 Vitest integration & security test suites (615 tests)
+│   │   └── tests/               # 28 Vitest integration & security test suites (623 tests)
 │   │
 │   └── web/                     # React 18 + Vite Frontend Application
 │       ├── src/
@@ -210,7 +210,7 @@ npm run lint
 npm run build
 ```
 
-### Verified Test Matrix (615 Tests Across 28 Suites)
+### Verified Test Matrix (623 Tests Across 28 Suites)
 
 | Test Suite Category | Key Coverage Areas | Status |
 |---|---|:---:|
