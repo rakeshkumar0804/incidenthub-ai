@@ -126,7 +126,7 @@ describe('Phase 6 — GitHub Integration Tests', () => {
       const encrypted = encryptText('sensitive-integration-token');
       const [ivHex, tagHex, encryptedHex] = encrypted.split(':') as [string, string, string];
       const tamperedBytes = Buffer.from(encryptedHex, 'hex');
-      tamperedBytes[0] = (tamperedBytes[0] as number) ^ 1;
+      tamperedBytes[0] ^= 1;
       const tampered = `${ivHex}:${tagHex}:${tamperedBytes.toString('hex')}`;
 
       expect(() => decryptText(tampered)).toThrow();
