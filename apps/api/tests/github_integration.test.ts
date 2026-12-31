@@ -2,7 +2,15 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import supertest from 'supertest';
 import { createApp } from '../src/app';
 import { prisma } from '../src/lib/prisma';
-import { encryptText, decryptText, verifyGitHubWebhookSignature } from '../src/utils/crypto';
+import {
+  encryptText,
+  decryptText,
+  verifyGitHubWebhookSignature,
+  hashToken,
+  generateRandomToken,
+  hashPassword,
+  comparePassword,
+} from '../src/utils/crypto';
 import crypto from 'crypto';
 
 import { signAccessToken } from '../src/utils/jwt';
@@ -112,6 +120,51 @@ describe('Phase 6 — GitHub Integration Tests', () => {
       expect(verifyGitHubWebhookSignature(body, validHeader, secret)).toBe(true);
       expect(verifyGitHubWebhookSignature(body, 'sha256=invalid_hex_signature', secret)).toBe(false);
       expect(verifyGitHubWebhookSignature(body, undefined, secret)).toBe(false);
+    });
+
+    it('rejects tampered ciphertext and malformed encrypted formats', () => {
+      const encrypted = encryptText('sensitive-integration-token');
+      const [ivHex, tagHex, encryptedHex] = encrypted.split(':') as [string, string, string];
+      const tamperedBytes = Buffer.from(encryptedHex, 'hex');
+      tamperedBytes[0] = (tamperedBytes[0] as number) ^ 1;
+      const tampered = `${ivHex}:${tagHex}:${tamperedBytes.toString('hex')}`;
+
+      expect(() => decryptText(tampered)).toThrow();
+      expect(() => decryptText('not-three-parts')).toThrow('Invalid encrypted text format');
+      expect(() => decryptText('a:b')).toThrow('Invalid encrypted text format');
+      expect(() => decryptText(':b:c')).toThrow('Invalid encrypted text format parts');
+    });
+
+    it('round-trips empty and unicode plaintext', () => {
+      expect(decryptText(encryptText(''))).toBe('');
+      const unicode = 'token-\u{1F510}-\u00e9\u00e8';
+      expect(decryptText(encryptText(unicode))).toBe(unicode);
+      // Random IV: same plaintext never encrypts to the same blob twice.
+      expect(encryptText(unicode)).not.toBe(encryptText(unicode));
+    });
+
+    it('hashToken is deterministic SHA-256 and random tokens are unique hex', () => {
+      // Known SHA-256 test vectors, independent of the implementation.
+      expect(hashToken('')).toBe(
+        'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+      );
+      expect(hashToken('abc')).toBe(
+        'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+      );
+      expect(generateRandomToken()).toMatch(/^[0-9a-f]{64}$/);
+      expect(generateRandomToken(16)).toMatch(/^[0-9a-f]{32}$/);
+      expect(generateRandomToken()).not.toBe(generateRandomToken());
+    });
+
+    it('comparePassword accepts only the original password and fails closed on malformed hashes', async () => {
+      const stored = await hashPassword('correct horse battery staple');
+      expect(stored).toContain(':');
+      await expect(comparePassword('correct horse battery staple', stored)).resolves.toBe(true);
+      await expect(comparePassword('wrong password', stored)).resolves.toBe(false);
+      await expect(comparePassword('correct horse battery staple', 'no-separator')).resolves.toBe(false);
+      await expect(comparePassword('correct horse battery staple', '')).resolves.toBe(false);
+      // Salted: hashing the same password twice gives different stored values.
+      await expect(hashPassword('correct horse battery staple')).resolves.not.toBe(stored);
     });
   });
 

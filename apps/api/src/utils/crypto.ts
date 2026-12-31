@@ -62,7 +62,9 @@ export function decryptText(encryptedString: string): string {
   }
 
   const [ivHex, tagHex, encryptedHex] = parts;
-  if (!ivHex || !tagHex || !encryptedHex) {
+  // encryptedHex may legitimately be empty: encryptText('') produces
+  // "iv:tag:" with zero ciphertext bytes, and it must round-trip.
+  if (!ivHex || !tagHex || encryptedHex === undefined) {
     throw new Error('Invalid encrypted text format parts');
   }
 
