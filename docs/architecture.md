@@ -10,26 +10,26 @@ IncidentHub AI is an **Engineering Incident Intelligence Platform** built as a m
 
 ```
 ┌───────────────────────────────────────────────────────────────────┐
-│  Browser Client (React + TypeScript + Vite)                        │
+│  Browser Client (React + TypeScript + Vite)                       │
 │  Tailwind CSS · TanStack Query · React Router · Axios             │
-│  Socket.io-client (Phase 6) · Framer Motion (Phase 12)           │
+│  Socket.io-client                                                 │
 └────────────────────────────┬──────────────────────────────────────┘
                              │ REST API (HTTP/HTTPS)
-                             │ WebSocket (Phase 6 — Socket.io)
+                             │ WebSocket (Socket.io)
 ┌────────────────────────────▼──────────────────────────────────────┐
-│  API Server (Express + TypeScript)                                 │
-│  Zod validation · Pino logging · Helmet · JWT (Phase 3)          │
+│  API Server (Express + TypeScript)                                │
+│  Zod validation · Pino logging · Helmet · JWT auth                │
 └──────┬──────────────────────┬─────────────────────────────────────┘
        │                      │
 ┌──────▼──────┐   ┌───────────▼──────────┐   ┌──────────────────────┐
-│ PostgreSQL   │   │  Redis               │   │  OpenAI API (Phs 10) │
-│ (Prisma ORM) │   │  BullMQ (Phase 6+)  │   │  Provider abstraction│
+│ PostgreSQL   │   │  Redis               │   │  OpenAI API           │
+│ (Prisma ORM) │   │  Cache · locks      │   │  Provider abstraction│
 └─────────────┘   └──────────────────────┘   └──────────────────────┘
        │
-┌──────▼──────────────────────────────────────────────────────────┐
-│  External Integrations (future phases)                           │
-│  GitHub OAuth · GitHub Webhooks · Sentry Webhooks · Slack       │
-└─────────────────────────────────────────────────────────────────┘
+┌──────▼────────────────────────────────────────────────────────────┐
+│  External Integrations                                            │
+│  GitHub · Sentry · Slack · Jira (OAuth, tokens, webhooks)         │
+└───────────────────────────────────────────────────────────────────┘
 ```
 
 ---
@@ -80,10 +80,12 @@ The backend owns all business logic. The frontend is a rendering layer.
 
 ### Communication
 
-- REST API at `http://localhost:4000/api/v1`
-- WebSocket at `ws://localhost:4000` (Phase 6)
+- REST API at `http://localhost:4000/api/v1` in development
+- WebSocket (Socket.io) on the same API server, path `/socket.io`
 - Frontend proxies `/api` to the backend in development (configured in `vite.config.ts`)
-- In production, a reverse proxy (nginx/Caddy) handles this
+- In production the web app is served by Vercel
+  (`https://incidenthub-ai-web.vercel.app`) and the API by Render
+  (`https://incidenthub-ai.onrender.com`)
 
 ---
 
@@ -103,7 +105,7 @@ Every API route that accesses incident data **must** filter by `organizationId`.
 // Correct: tenant-isolated query
 const incidents = await prisma.incident.findMany({
   where: {
-    organizationId: req.user.organizationId, // From JWT
+    organizationId: req.orgMember.organizationId, // DB-verified membership
     projectId: req.params.projectId,
   },
 });
@@ -114,17 +116,20 @@ const incidents = await prisma.incident.findMany({
 });
 ```
 
-### Middleware Strategy (Phase 3+)
+### Middleware Strategy
 
-The authentication middleware (`requireAuth`) will:
-1. Verify the JWT access token
-2. Extract `userId` and `organizationId` from the token payload
-3. Attach `req.user` with the verified context
-4. All subsequent route handlers use `req.user.organizationId` — never trust the client
+The authentication middleware:
+1. Verifies the JWT access token (identity only: `userId`, `email`, `type`)
+2. Loads the user from the database
+3. Resolves organization membership from the database for the requested
+   organization and attaches `req.orgMember = { organizationId, role }`
+4. Route handlers scope queries by that verified `organizationId` — the
+   client-supplied organization id is never trusted on its own
 
-The authorization middleware (`requireRole`) will:
-1. Check `req.user.role` against the required role for the route
-2. Return 403 Forbidden if insufficient
+The authorization middleware then checks the membership role against the
+permission the route requires and returns 403 Forbidden if insufficient.
+Because membership is read from the database per request, revoking it
+takes effect immediately.
 
 ---
 
@@ -137,11 +142,11 @@ Key decisions:
 - **Prisma ORM** — type-safe queries, migration management
 - **CUID identifiers** — URL-safe, collision-resistant, non-sequential (avoids enumeration attacks)
 - **`@@map`** — all tables use `snake_case` names in PostgreSQL
-- **Soft deletes** — not implemented in Phase 1; Cascade/SetNull used instead
+- **Soft deletes** — not used; Cascade/SetNull referential actions instead
 
 ---
 
-## Real-Time Architecture (Phase 6)
+## Real-Time Architecture
 
 Socket.io with authenticated WebSocket connections.
 
@@ -155,31 +160,33 @@ Server emits events to rooms:
   org:{id}      → new_incident, incident_resolved
 ```
 
-**No Socket.io functionality is implemented in Phase 1.** The architecture is designed so Socket.io can be layered on top of the existing Express server without refactoring.
+Socket.io is implemented in `apps/api/src/lib/socket.ts`, attached to the
+same HTTP server as Express, with JWT verification in the handshake.
 
 ---
 
-## Background Jobs Architecture (Phase 6+)
+## Background Jobs Architecture
 
-BullMQ with Redis.
+There is no external job queue. Outbound integration deliveries are rows
+in the `IntegrationDelivery` table, processed by an in-process polling
+worker (`modules/integrations/delivery/delivery.worker.ts`):
 
 ```
-Webhook received (GitHub/Sentry)
-  → Signature verified (HMAC)
-  → Raw payload stored in ExternalEvent table
-  → Job enqueued in BullMQ with externalId as jobId (idempotency)
-  → Worker processes job:
-      → Deduplication check
-      → Parse and normalize payload
-      → Run correlation engine
-      → Emit Socket.io events
+Delivery row created (PENDING, or RETRYING with nextRetryAt)
+  → Worker polls every 5s (Redis lock coordinates multiple nodes)
+  → Row claimed with an atomic database update (strict correctness)
+  → Delivery attempted; failures reschedule with backoff
+  → Stale deliveries recovered by a 60s sweep
 ```
 
-**No BullMQ workers are implemented in Phase 1.** The database schema (`ExternalEvent.processedAt`) and architecture are designed to support this pattern.
+Inbound webhooks are verified by signature, stored as `ExternalEvent`
+rows for deduplication, and processed synchronously by the provider
+service. Redis is used for caching and distributed locks (correlation,
+AI investigation, replay and postmortem runs), not as a job broker.
 
 ---
 
-## AI Architecture (Phase 10)
+## AI Architecture
 
 The AI module is completely isolated from business logic.
 
@@ -188,6 +195,8 @@ modules/ai/
 ├── providers/         # AIProvider interface + OpenAIProvider
 ├── prompts/           # Prompt builder functions
 ├── schemas/           # Zod schemas validating AI JSON output
+├── fallback.ts        # Deterministic evidence-based fallback engine
+├── sanitizer.ts       # Prompt-injection sanitization for evidence text
 └── ai.service.ts      # Public interface consumed by other modules
 ```
 
@@ -201,24 +210,21 @@ modules/ai/
 
 ---
 
-## Integration Architecture (Phase 7+)
+## Integration Architecture
 
 Each integration is isolated in `modules/integrations/` with a clean boundary:
 
 ```
 modules/integrations/
-├── github/
-│   ├── github.webhook.ts      # Webhook receiver + HMAC verification
-│   ├── github.service.ts      # GitHub API client
-│   └── github.processor.ts    # BullMQ worker logic
-├── sentry/
-│   ├── sentry.webhook.ts
-│   └── sentry.processor.ts
-└── base/
-    └── integration.interface.ts  # Common interface
+├── github/    # App/PAT connect, repo sync, webhook receiver
+├── sentry/    # OAuth/token connect, issue rules, webhook receiver
+├── slack/     # OAuth connect, incident channels, signed webhooks
+├── jira/      # OAuth/token connect, action-item issues, webhooks
+└── delivery/  # Outbound delivery rows + polling worker (retries)
 ```
 
-This means adding Jira, Slack, or GitLab later follows the same pattern and requires no changes to core modules.
+Each provider owns its routes, controller and service; adding another
+provider follows the same pattern without changes to core modules.
 
 ---
 
@@ -230,7 +236,7 @@ This means adding Jira, Slack, or GitLab later follows the same pattern and requ
 4. **Integration credentials encrypted** — Stored as AES-256-GCM encrypted blobs, decrypted only in service layer
 5. **No stack traces in production** — Error handler strips internals from production responses
 6. **CORS configured** — Only `CLIENT_URL` is allowed, no wildcard origins
-7. **HttpOnly cookies** — JWT refresh tokens stored in HttpOnly cookies (Phase 3)
+7. **HttpOnly cookies** — JWT refresh tokens stored in HttpOnly cookies
 
 ---
 
@@ -272,15 +278,15 @@ npm run lint
 | Phase | Description | Status |
 |---|---|---|
 | 1 | Architecture, DB schema, API foundation | ✅ Complete |
-| 2–3 | Authentication (JWT, RBAC, email verification) | Planned |
-| 4 | Organizations, Teams, Projects, RBAC | Planned |
-| 5 | Incident CRUD | Planned |
-| 6 | Real-time collaboration (Socket.io) | Planned |
-| 7 | GitHub integration | Planned |
-| 8 | Sentry integration | Planned |
-| 9 | Correlation engine | Planned |
-| 10 | AI investigation engine | Planned |
-| 11 | AI postmortem generation | Planned |
-| 12 | Full frontend application | Planned |
-| 13 | Dashboard and analytics | Planned |
-| 14 | Polish, testing, documentation | Planned |
+| 2–3 | Authentication (JWT, RBAC, email verification) | ✅ Complete |
+| 4 | Organizations, Teams, Projects, RBAC | ✅ Complete |
+| 5 | Incident CRUD | ✅ Complete |
+| 6 | Real-time collaboration (Socket.io) | ✅ Complete |
+| 7 | GitHub integration | ✅ Complete |
+| 8 | Sentry integration | ✅ Complete |
+| 9 | Correlation engine | ✅ Complete |
+| 10 | AI investigation engine | ✅ Complete |
+| 11 | AI postmortem generation | ✅ Complete |
+| 12 | Full frontend application | ✅ Complete |
+| 13 | Dashboard and analytics | ✅ Complete |
+| 14 | Polish, testing, documentation | ✅ Complete |
